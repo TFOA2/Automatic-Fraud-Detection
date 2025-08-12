@@ -73,13 +73,16 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             'user': CustomUserSerializer(user).data
         }
 
+
 class TransactionSerializer(serializers.ModelSerializer):
     origin = CustomUserSerializer(read_only=True)
     origin_id = serializers.PrimaryKeyRelatedField(
         queryset=CustomUser.objects.all(),
         source='origin',
-        write_only=True
+        write_only=True,
+        required=False
     )
+    
     destination = CustomUserSerializer(read_only=True)
     destination_id = serializers.PrimaryKeyRelatedField(
         queryset=CustomUser.objects.all(),
@@ -102,13 +105,51 @@ class TransactionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             'reference', 'oldbalanceOrg', 'newbalanceOrig',
-            'oldbalanceDest', 'newbalanceDest', 'date_enregistrement'
+            'oldbalanceDest', 'newbalanceDest', 'date_enregistrement',
+            'result_predicted', 'confidence_score', 'is_verified',
+            'fraud_flag_reason'
         ]
 
-    def validate_amount(self, value):
-        if value <= 0:
-            raise serializers.ValidationError(_("Le montant doit être positif"))
-        return value
+    def validate(self, data):
+        # Récupère la requête depuis le contexte
+        request = self.context.get('request')
+        
+        # 1. Validation de l'origine
+        if 'origin' not in data:
+            if request and hasattr(request, 'user'):
+                data['origin'] = request.user
+            else:
+                raise serializers.ValidationError(
+                    "L'utilisateur n'est pas authentifié."
+                )
+        
+        # 2. Validation du type pour les mises à jour
+        if self.instance and 'type' in data and data['type'] != self.instance.type:
+            raise serializers.ValidationError(
+                "Vous ne pouvez pas changer le type de transaction."
+            )
+        
+        # 3. Validation du montant
+        if 'amount' in data and data['amount'] <= 0:
+            raise serializers.ValidationError(
+                "Le montant doit être positif."
+            )
+            
+        # 4. Validation spécifique pour les transferts
+        if data.get('type') == 'TRANSFER' and 'destination' not in data:
+            raise serializers.ValidationError(
+                "Un transfert nécessite un destinataire."
+            )
+            
+        # 5. Vérification du solde pour les débits
+        if data.get('type') in ['CASH_OUT', 'TRANSFER', 'PAYMENT', 'DEBIT']:
+            origin = data.get('origin', request.user if request else None)
+            if origin and origin.solde < data.get('amount', 0):
+                raise serializers.ValidationError(
+                    "Solde insuffisant pour effectuer cette transaction."
+                )
+        
+        return data
 
 class TransactionFraudCheckSerializer(serializers.Serializer):
     transaction_id = serializers.CharField()

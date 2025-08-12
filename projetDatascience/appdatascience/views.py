@@ -28,6 +28,7 @@ class RegisterView(generics.CreateAPIView):
 class LoginView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
 
+
 class TransactionListView(generics.ListCreateAPIView):
     serializer_class = TransactionSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -39,7 +40,25 @@ class TransactionListView(generics.ListCreateAPIView):
         ).order_by('-date_enregistrement')
 
     def perform_create(self, serializer):
+        # On s'assure que l'origine est l'utilisateur connecté
         serializer.save(origin=self.request.user)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        headers = self.get_success_headers(serializer.data)
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED,
+            headers=headers
+        )
+        
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context['request'] = self.request
+        return context
+        
 
 class TransactionDetailView(generics.RetrieveAPIView):
     queryset = Transaction.objects.all()
@@ -68,3 +87,44 @@ class FraudCheckView(generics.UpdateAPIView):
             transaction.save()
 
         return Response(TransactionSerializer(transaction).data)
+
+
+class TransactionDetailView(generics.RetrieveUpdateDestroyAPIView):  # Changé de RetrieveAPIView à RetrieveUpdateDestroyAPIView
+    queryset = Transaction.objects.all()
+    serializer_class = TransactionSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    lookup_field = 'reference'
+
+    def get_queryset(self):
+        # Un utilisateur ne peut voir que ses propres transactions
+        user = self.request.user
+        return Transaction.objects.filter(
+            models.Q(origin=user) | models.Q(destination=user)
+        )
+
+    def perform_update(self, serializer):
+        # On empêche de changer l'origine de la transaction
+        if 'origin' in serializer.validated_data:
+            raise serializers.ValidationError("Vous ne pouvez pas changer l'origine d'une transaction.")
+        serializer.save()
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        
+        # Vérification supplémentaire pour s'assurer que l'utilisateur peut supprimer
+        if instance.origin != request.user:
+            return Response(
+                {"detail": "Vous ne pouvez supprimer que vos propres transactions."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+            
+        # Annulation de la transaction (remise des fonds si nécessaire)
+        if instance.type == 'TRANSFER' and instance.destination:
+            instance.destination.solde -= instance.amount
+            instance.destination.save()
+        
+        instance.origin.solde += instance.amount
+        instance.origin.save()
+        
+        self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)

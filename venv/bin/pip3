@@ -1,5 +1,5 @@
 #!/bin/sh
-'''exec' "/home/tfoa_2/Documents/ProjetLocalHost/Projet IAData science/Backend/venv/bin/python3" "$0" "$@"
+'''exec' "/home/tfoa_2/Documents/ProjetLocalHost/Projet IAData science/Backend/Automatic-Fraud-Detection/venv/bin/python3" "$0" "$@"
 ' '''
 # -*- coding: utf-8 -*-
 import re
